@@ -3555,14 +3555,16 @@ function clDetailHTML(log, itemMap) {
     html += `<div class="tl-detail-title" style="color:var(--acc)">字段详情${diffN ? `（变更 ${diffN} 项）` : ""}${clDiffOnly ? " · 仅看变化" : ""}：</div>`;
     const flds = snapItem.fields;
     const diffFields = log.diff ? Object.keys(log.diff) : [];
-    let fldKeys = Object.keys(flds).filter(k => flds[k]);
+    // 变更字段即使本轮被清空（当前值为空）也必须保留，否则“变成空”的变更在详情中不可见
+    let fldKeys = Object.keys(flds).filter(k => flds[k] || diffFields.includes(k));
     if (clDiffOnly) fldKeys = fldKeys.filter(k => diffFields.includes(k));
     if (fldKeys.length) {
       html += '<table class="sub-table">' + fldKeys.map(k => {
         const isDiff = diffFields.includes(k);
         if (isDiff && log.diff[k]) {
           const norm = (v) => k === "适用地区" ? areaCn(v) : v;
-          return `<tr><th>${esc(k)}</th><td><span class="diff-old">${esc(norm(log.diff[k][0]))}</span> <span class="diff-arrow">→</span> <span class="diff-new">${esc(norm(log.diff[k][1]))}</span></td></tr>`;
+          const show = (v) => (v === "" || v == null) ? "（空）" : norm(v);
+          return `<tr><th>${esc(k)}</th><td><span class="diff-old">${esc(show(log.diff[k][0]))}</span> <span class="diff-arrow">→</span> <span class="diff-new">${esc(show(log.diff[k][1]))}</span></td></tr>`;
         }
         return `<tr><th>${esc(k)}</th><td>${esc(k === "适用地区" ? areaCn(flds[k]) : flds[k])}</td></tr>`;
       }).join("") + "</table>";
@@ -3571,7 +3573,8 @@ function clDetailHTML(log, itemMap) {
     html += '<div class="tl-detail-title" style="color:var(--acc)">字段变更：</div>';
     Object.entries(log.diff).forEach(([field, vals]) => {
       const norm = (v) => field === "适用地区" ? areaCn(v) : v;
-      html += `<div class="diff-row"><span class="diff-field">${esc(field)}</span><span class="diff-old">${esc(norm(vals[0]))}</span> <span class="diff-arrow">→</span> <span class="diff-new">${esc(norm(vals[1]))}</span></div>`;
+      const show = (v) => (v === "" || v == null) ? "（空）" : norm(v);
+      html += `<div class="diff-row"><span class="diff-field">${esc(field)}</span><span class="diff-old">${esc(show(vals[0]))}</span> <span class="diff-arrow">→</span> <span class="diff-new">${esc(show(vals[1]))}</span></div>`;
     });
   }
 
