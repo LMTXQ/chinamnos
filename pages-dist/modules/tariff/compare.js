@@ -55,6 +55,7 @@ let imports = [];          // 导入条目（持久化）
 let favStatus = new Map(); // favKey → "live" | "removed"（懒判定，会话级）
 let favStatusTried = new Set();   // 已尝试判定的 (carrier|prov)
 let cmpLayerOpen = false;  // 对比层展开态
+let cmpSbObserver = null;  // 表体尺寸监听（纵向滚动条出现/消失时补偿表头宽度）
 let cmpZero = false;       // 零元业务筛选（仅显示免费/零元条目）
 let cmpFavMode = false;    // 收藏虚拟快照模式（数据源=收藏按运营商拆桶；false=正常省快照）
 let cmpSelMode = false;    // 已选虚拟快照模式（数据源=对比池已勾选条目按运营商拆桶+导入列；与收藏模式互斥）
@@ -169,6 +170,27 @@ function selHasBiz(bk) {
   if (!bk) return false;
   for (const e of selected.values()) if (bizKeyOf(e) === bk) return true;
   return false;
+}
+/* 详情弹窗内切换收藏后，同步对比页卡片与明细层列头星标；收藏模式下取消收藏会令卡片从虚拟列表移除 */
+function syncCmpFavCards(entry) {
+  if (!entry || !entry.carrier) return;
+  const el = document.getElementById("view-compare");
+  if (el) {
+    if (cmpFavMode) renderColumns(el);
+    else {
+      const c = entry.carrier;
+      const col = el.querySelector(`#cmpGrid .cmp-col[data-c="${CSS.escape(c)}"]`);
+      if (col) renderColBody(col, c);
+    }
+  }
+  const layerBtn = document.querySelector(`#cmpLayerHost [data-act='cmpFavEntry'][data-col-key="${CSS.escape(entry.key || "")}"]`);
+  if (layerBtn) {
+    const fav = isFavEntry(entry);
+    const label = fav ? "取消收藏" : "收藏";
+    layerBtn.innerHTML = fav ? icon("starFill") : icon("star");
+    layerBtn.title = label;
+    layerBtn.setAttribute("aria-label", label);
+  }
 }
 /* 收藏按运营商拆桶，展平为快照同构条目（f 为收藏时完整字段快照，prov 保留原省） */
 function favItemsFor(c) {
@@ -594,6 +616,10 @@ function renderColBody(col, c) {
         ? { key: `fav:${c}:${it.prov}:${it.id}`, kind: "fav", carrier: c, prov: it.prov, id: String(it.id), name: it.name || "", fields: it.fields || {} }
         : liveEntry(c, cmpProv, it));
     const on = selHasBiz(bizKeyOf(e));
+    const fav = isFavEntry(e);
+    const favAct = (e.kind === "import" || !e.carrier)
+      ? ""
+      : `<button type="button" class="copy-btn" data-cmpfav="1" title="${fav ? "取消收藏" : "收藏"}" aria-label="${fav ? "取消收藏" : "收藏"}">${fav ? icon("starFill") : icon("star")}</button>`;
     const btag = it.isSelEntry
       ? (it.isSelEntry.kind === "import"
         ? `<span class="fav-prov-tag" style="margin-left:6px">导入</span>`
@@ -604,7 +630,7 @@ function renderColBody(col, c) {
     <div class="cmp-card${on ? " on" : ""}" data-cmpkey="${esc(e.key)}" data-bizkey="${esc(bizKeyOf(e))}" data-entry="${esc(JSON.stringify(e))}" title="${on ? "点击取消对比" : "点击加入对比"}">
       <div class="cmp-card-top">
         <div class="cmp-card-name" title="${esc(e.name)}">${esc(e.name || "（无名称）")}${btag}</div>
-        <button type="button" class="copy-btn" data-cmpdetail="1" title="查看资费详情" aria-label="查看资费详情">${icon("list")}</button>
+        ${favAct}<button type="button" class="copy-btn" data-cmpdetail="1" title="查看资费详情" aria-label="查看资费详情">${icon("list")}</button>
       </div>
       <div class="cmp-card-vals"><span class="v-fee">${esc(feeText(e.fields))}</span><span>${esc(flowText(e.fields))}</span><span>${esc(callText(e.fields))}</span></div>
       ${cat ? `<div class="cmp-card-tags"><span class="tag type-cmp">${esc(cat)}</span></div>` : ""}
@@ -734,6 +760,26 @@ function cmpOnRootClick(e) {
     }
     return;
   }
+  /* 卡片星标：只切换收藏，先于卡片勾选分支返回，避免误触加入/取消对比 */
+  const favBtn = e.target.closest("[data-cmpfav]");
+  if (favBtn) {
+    const card = favBtn.closest("[data-entry]");
+    let entry = null;
+    try { entry = card ? JSON.parse(card.dataset.entry) : null; } catch { /* */ }
+    if (!entry || !entry.carrier) return;
+    const nowFav = CB.toggleFavEntry(entry.carrier, entry.prov, entry.id, entry);
+    const label = nowFav ? "取消收藏" : "收藏";
+    favBtn.innerHTML = nowFav ? icon("starFill") : icon("star");
+    favBtn.title = label;
+    favBtn.setAttribute("aria-label", label);
+    toast(nowFav ? "已收藏" : "已取消收藏");
+    /* 收藏模式取消收藏：条目从虚拟快照移除，立即重渲该视图（与明细层行为一致） */
+    if (cmpFavMode) {
+      const el = document.getElementById("view-compare");
+      if (el) renderColumns(el);
+    }
+    return;
+  }
   const addBtn = e.target.closest("[data-cmpkey]");
   if (addBtn) {
     let entry = null;
@@ -771,6 +817,7 @@ function openCmpLayer() {
 }
 function closeCmpLayer() {
   cmpLayerOpen = false;
+  if (cmpSbObserver) { cmpSbObserver.disconnect(); cmpSbObserver = null; }
   const host = document.getElementById("cmpLayerHost");
   if (host) host.innerHTML = "";
   const mh = document.getElementById("cmpModalHost");   // 明细层关闭时顺带清详情弹窗，防残留遮罩
@@ -1053,6 +1100,18 @@ function renderCmpLayer() {
   if (cmpHeadFixed && cmpScrollBody) {
     let syncRaf = 0;
     const syncHead = () => { syncRaf = 0; cmpHeadFixed.scrollLeft = cmpScrollBody.scrollLeft; };
+    /* 表体纵向滚动条出现/消失会占走 8px 可视宽：按实测差给表头补右外边距，
+       两者横向可滚范围始终一致，滚到最右时列头与内容不会错位 */
+    const syncHeadGutter = () => {
+      const sbw = cmpScrollBody.offsetWidth - cmpScrollBody.clientWidth;
+      cmpHeadFixed.style.marginRight = (16 + sbw) + "px";
+    };
+    syncHeadGutter();
+    if (cmpSbObserver) { cmpSbObserver.disconnect(); cmpSbObserver = null; }
+    if (typeof ResizeObserver !== "undefined") {
+      cmpSbObserver = new ResizeObserver(() => { syncHeadGutter(); syncHead(); });
+      cmpSbObserver.observe(cmpScrollBody);
+    }
     cmpScrollBody.addEventListener("scroll", () => {
       if (!syncRaf) syncRaf = requestAnimationFrame(syncHead);
     }, { passive: true });
@@ -1388,18 +1447,33 @@ function favCardHTML(carrier, r) {
 
 /* 弹窗头部操作按钮组（复制名称/复制概要/分享）：收藏弹窗与对比详情弹窗共用。
    分享走 plan 深链（页签码取条目 attr，缺省回退 "1"）；导入条目无运营商/省归属，不渲染分享 */
-function fmActionsHTML(entry) {
+function fmActionsHTML(entry, withFav) {
   const shareable = !!(entry.carrier && entry.prov);
+  const favable = !!(withFav && entry.carrier);
+  const fav = favable && isFavEntry(entry);
+  const favBtn = favable
+    ? `<button type="button" class="copy-btn" data-fmact="fav" title="${fav ? "取消收藏" : "收藏"}" aria-label="${fav ? "取消收藏" : "收藏"}">${fav ? icon("starFill") : icon("star")}</button>`
+    : "";
   return `<span class="fm-acts">
+    ${favBtn}
     <button type="button" class="copy-btn" data-fmact="copyname" title="复制资费名称" aria-label="复制资费名称">${icon("copy")}</button>
     <button type="button" class="copy-btn" data-fmact="copysum" title="复制资费概要" aria-label="复制资费概要">${icon("list")}</button>
     ${shareable ? `<button type="button" class="copy-btn" data-fmact="share" title="分享本条资费（复制链接或唤起系统分享）" aria-label="分享">${icon("share")}</button>` : ""}
   </span>`;
 }
-function bindFmActs(host, entry) {
+function bindFmActs(host, entry, onFavChange) {
   host.querySelectorAll("[data-fmact]").forEach(b => b.addEventListener("click", () => {
     const a = b.dataset.fmact;
-    if (a === "copyname") {
+    if (a === "fav") {
+      if (!entry.carrier) return;
+      const nowFav = CB.toggleFavEntry(entry.carrier, entry.prov, entry.id, entry);
+      const label = nowFav ? "取消收藏" : "收藏";
+      b.innerHTML = nowFav ? icon("starFill") : icon("star");
+      b.title = label;
+      b.setAttribute("aria-label", label);
+      toast(nowFav ? "已收藏" : "已取消收藏");
+      if (typeof onFavChange === "function") onFavChange(nowFav);
+    } else if (a === "copyname") {
       navigator.clipboard.writeText(entry.name || "")
         .then(() => toast("已复制名称")).catch(() => toast("复制失败"));
     } else if (a === "copysum") {
@@ -1438,7 +1512,7 @@ function openFavModal(key) {
         <span class="cmp-badge c-${esc(entry.carrier)}">${esc(carrierName(entry.carrier))}</span>
         <span class="fav-prov-tag">${esc(provLabel(entry.prov) || "外部导入")}</span>
         ${stBadge}
-        ${fmActionsHTML(entry)}
+        ${fmActionsHTML(entry, true)}
         <button type="button" class="cmp-close" data-favm="close" aria-label="关闭">&times;</button>
       </div>
       <div class="fm-titlebar">
@@ -1451,7 +1525,13 @@ function openFavModal(key) {
     </div>
   </div>`;
   mountIcons(host);
-  bindFmActs(host, entry);
+  bindFmActs(host, entry, (nowFav) => {
+    if (nowFav) return;
+    /* 取消收藏：关闭弹窗并刷新收藏列表 */
+    host.innerHTML = "";
+    const el = document.getElementById("view-favs");
+    if (el) renderFavs(el);
+  });
   const mask = host.querySelector(".cmp-mask");
   mask.addEventListener("click", (e) => { if (e.target.dataset.favm === "mask") host.innerHTML = ""; });
   host.querySelector("[data-favm='close']").addEventListener("click", () => { host.innerHTML = ""; });
@@ -1476,7 +1556,7 @@ function openCmpModal(entry) {
         ${isImp
           ? `<span class="fav-prov-tag">外部导入</span>`
           : `<span class="cmp-badge c-${esc(entry.carrier)}">${esc(carrierName(entry.carrier))}</span><span class="fav-prov-tag">${esc(provLabel(entry.prov) || "—")}</span>`}
-        ${fmActionsHTML(entry)}
+        ${fmActionsHTML(entry, true)}
         <button type="button" class="cmp-close" data-favm="close" aria-label="关闭">&times;</button>
       </div>
       <div class="fm-titlebar">
@@ -1489,7 +1569,7 @@ function openCmpModal(entry) {
     </div>
   </div>`;
   mountIcons(host);
-  bindFmActs(host, entry);
+  bindFmActs(host, entry, () => syncCmpFavCards(entry));
   const mask = host.querySelector(".cmp-mask");
   mask.addEventListener("click", (e) => { if (e.target.dataset.favm === "mask") host.innerHTML = ""; });
   host.querySelector("[data-favm='close']").addEventListener("click", () => { host.innerHTML = ""; });

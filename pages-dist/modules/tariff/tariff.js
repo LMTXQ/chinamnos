@@ -22,7 +22,7 @@ import { mdToSafeHtml, mdCreateEditor } from "../../shell/md.js";
 import { getPubConfig } from "../../shell/pubcfg.js";
 import { loadNotices, loadPlaceholders, applyPlaceholders, maybePromosOnSwitch, scopeMatch } from "../../shell/notice.js";
 import { shareLink } from "../../shell/share.js";
-import { initCompareBridge, compareOnShow, compareOnHide, favsOnShow } from "./compare.js?v=20261206n";
+import { initCompareBridge, compareOnShow, compareOnHide, favsOnShow } from "./compare.js?v=20261206p";
 
 const $ = (id) => document.getElementById(id);
 const cache = {};
