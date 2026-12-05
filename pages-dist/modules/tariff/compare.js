@@ -69,7 +69,19 @@ let favQ = "";             // 收藏页搜索词（名称+全部字段）
 function loadSel() {
   try {
     const arr = JSON.parse(localStorage.getItem(CMP_SEL_KEY) || "[]");
-    if (Array.isArray(arr)) arr.forEach(e => { if (e && e.key) selected.set(e.key, e); });
+    if (!Array.isArray(arr)) return;
+    /* 旧数据可能同时存了同一资费的 live/fav 两条：按业务身份去重，优先保留 live 条目 */
+    const seen = new Map();
+    const out = [];
+    arr.forEach(e => {
+      if (!e || !e.key) return;
+      const bk = bizKeyOf(e);
+      if (!seen.has(bk)) { seen.set(bk, out.length); out.push(e); return; }
+      const i = seen.get(bk);
+      if (e.kind === "live" && out[i].kind !== "live") out[i] = e;
+    });
+    out.forEach(e => selected.set(e.key, e));
+    if (out.length !== arr.length) saveSel();
   } catch { /* */ }
 }
 function saveSel() {
@@ -145,6 +157,18 @@ function isFavEntry(en) {
   const cb = (CB.favRaw() || {})[en.carrier] || {};
   const pb = cb[en.prov || ""] || {};
   return Object.prototype.hasOwnProperty.call(pb, String(en.id));
+}
+/* 对比池业务身份：在售/收藏视为同一资费；导入条目用自身唯一 key */
+function bizKeyOf(e) {
+  if (!e) return "";
+  if (e.kind === "import" || !e.carrier) return "imp:" + (e.key || "");
+  return "t:" + e.carrier + ":" + e.id;
+}
+/* 当前对比池是否已有同一业务身份的条目 */
+function selHasBiz(bk) {
+  if (!bk) return false;
+  for (const e of selected.values()) if (bizKeyOf(e) === bk) return true;
+  return false;
 }
 /* 收藏按运营商拆桶，展平为快照同构条目（f 为收藏时完整字段快照，prov 保留原省） */
 function favItemsFor(c) {
@@ -228,7 +252,12 @@ function selCount() { return selected.size; }
 
 /* ── 勾选 ── */
 function toggleSel(entry) {
-  if (selected.has(entry.key)) { selected.delete(entry.key); saveSel(); return false; }
+  const bk = bizKeyOf(entry);
+  let hit = false;
+  for (const [k, e] of [...selected]) {
+    if (bizKeyOf(e) === bk) { selected.delete(k); hit = true; }
+  }
+  if (hit) { saveSel(); return false; }
   if (selected.size >= CMP_MAX) { toast(`最多同时对比 ${CMP_MAX} 条`); return false; }
   selected.set(entry.key, entry); saveSel(); return true;
 }
@@ -242,7 +271,8 @@ function syncSelbars(root) {
     if (clr) clr.disabled = n === 0;
   });
   root.querySelectorAll("[data-cmpkey]").forEach(btn => {
-    btn.classList.toggle("on", selected.has(btn.dataset.cmpkey));
+    const bk = btn.dataset.bizkey;
+    btn.classList.toggle("on", bk ? selHasBiz(bk) : selected.has(btn.dataset.cmpkey));
   });
   if (cmpLayerOpen) renderCmpLayer();
 }
@@ -265,7 +295,7 @@ function addSearchResults(el) {
         : (it.isFav
           ? { key: `fav:${c}:${it.prov}:${it.id}`, kind: "fav", carrier: c, prov: it.prov, id: String(it.id), name: it.name || "", fields: it.fields || {} }
           : liveEntry(c, cmpProv, it));
-      if (selected.has(entry.key)) return;
+      if (selHasBiz(bizKeyOf(entry))) return;
       if (selected.size >= CMP_MAX) { blocked++; return; }
       selected.set(entry.key, entry);
       added++;
@@ -563,7 +593,7 @@ function renderColBody(col, c) {
       : (it.isFav
         ? { key: `fav:${c}:${it.prov}:${it.id}`, kind: "fav", carrier: c, prov: it.prov, id: String(it.id), name: it.name || "", fields: it.fields || {} }
         : liveEntry(c, cmpProv, it));
-    const on = selected.has(e.key);
+    const on = selHasBiz(bizKeyOf(e));
     const btag = it.isSelEntry
       ? (it.isSelEntry.kind === "import"
         ? `<span class="fav-prov-tag" style="margin-left:6px">导入</span>`
@@ -571,7 +601,7 @@ function renderColBody(col, c) {
       : (it.isFav ? `<span class="fav-prov-tag" style="margin-left:6px">⭐ ${esc(provLabel(it.prov))}</span>` : "");
     const cat = String(e.fields["资费类型"] || "").trim();
     return `
-    <div class="cmp-card${on ? " on" : ""}" data-cmpkey="${esc(e.key)}" data-entry="${esc(JSON.stringify(e))}" title="${on ? "点击取消对比" : "点击加入对比"}">
+    <div class="cmp-card${on ? " on" : ""}" data-cmpkey="${esc(e.key)}" data-bizkey="${esc(bizKeyOf(e))}" data-entry="${esc(JSON.stringify(e))}" title="${on ? "点击取消对比" : "点击加入对比"}">
       <div class="cmp-card-top">
         <div class="cmp-card-name" title="${esc(e.name)}">${esc(e.name || "（无名称）")}${btag}</div>
         <button type="button" class="copy-btn" data-cmpdetail="1" title="查看资费详情" aria-label="查看资费详情">${icon("list")}</button>
@@ -626,8 +656,11 @@ function cmpOnRootClick(e) {
       const en = selected.get(actBtn.dataset.colKey || "");
       if (en && en.carrier) {
         const nowFav = CB.toggleFavEntry(en.carrier, en.prov, en.id, en);
+        const favLabel = nowFav ? "取消收藏" : "收藏";
+        actBtn.innerHTML = nowFav ? icon("starFill") : icon("star");
+        actBtn.title = favLabel;
+        actBtn.setAttribute("aria-label", favLabel);
         toast(nowFav ? "已收藏" : "已取消收藏");
-        renderCmpLayer();
         if (cmpFavMode) {
           const el = document.getElementById("view-compare");
           if (el) renderColumns(el);
@@ -924,6 +957,10 @@ function renderCmpLayer() {
   if (!host || !cmpLayerOpen) return;
   const entries = [...selected.values()];
   if (entries.length < 2) { closeCmpLayer(); return; }
+  /* 重绘前记录滚动位置，重绘后恢复，避免收藏/删除/切换显示时跳回顶部 */
+  const oldScrollBody = host.querySelector(".cmp-scroll-body");
+  const keepScrollTop = oldScrollBody ? oldScrollBody.scrollTop : 0;
+  const keepScrollLeft = oldScrollBody ? oldScrollBody.scrollLeft : 0;
   /* 字段行序：MAIN_KEYS → 其余键并集（首次出现序）→ NOTE_KEYS */
   const restSeen = [];
   entries.forEach(en => Object.keys(en.fields || {}).forEach(k => {
@@ -1008,6 +1045,10 @@ function renderCmpLayer() {
       });
       t.insertBefore(cg, t.firstChild);
     });
+  }
+  if (cmpScrollBody) {
+    cmpScrollBody.scrollTop = keepScrollTop;
+    cmpScrollBody.scrollLeft = keepScrollLeft;
   }
   if (cmpHeadFixed && cmpScrollBody) {
     let syncRaf = 0;
