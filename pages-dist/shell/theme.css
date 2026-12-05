@@ -1568,6 +1568,9 @@ dialog.modal.ofv .modal-head {
   background: var(--surface-2); color: var(--txt); font-size: 13px;
 }
 .cmp-search:focus { outline: none; border-color: var(--acc); }
+/* 搜索框左侧的范围切换（全部 / 仅名称），复用资费列表 .search-mode-btn 视觉 */
+.cmp-search-wrap { display: flex; align-items: stretch; gap: 6px; max-width: 100%; }
+.cmp-search-wrap .search-mode-btn { margin-right: 0; }
 .cmp-grid { display: grid; gap: 12px; align-items: start; }   /* 列数 = 所选运营商数，JS 动态设置模板 */
 .cmp-col {
   background: var(--surface); border: 1px solid var(--line); border-radius: 12px;
@@ -1620,7 +1623,25 @@ dialog.modal.ofv .modal-head {
 .cmp-card-vals { display: flex; flex-wrap: wrap; gap: 4px 8px; margin-top: 5px; font-size: 11.5px; color: var(--sub); }
 .cmp-card-vals .v-fee { color: var(--acc); font-weight: 750; }
 .cmp-card-tags { margin-top: 7px; display: flex; flex-wrap: wrap; gap: 4px; }
-.cmp-colth-detail { margin-top: 3px; font-size: 11px; padding: 2px 8px; }
+.cmp-colth-id { display: inline-flex; align-items: center; gap: 6px; flex-wrap: wrap; max-width: 100%; }
+.cmp-colth-id .cmp-badge { font-size: 10.5px; }
+.cmp-colth-acts { display: inline-flex; align-items: center; gap: 4px; flex-wrap: wrap; max-width: 100%; }
+.cmp-colth-acts .cmp-colth-act { font-size: 10.5px; padding: 3px 6px; gap: 4px; }
+.cmp-colth-acts .cmp-colth-act svg { width: 12px; height: 12px; }
+.cmp-colth-detail { margin-top: 0; }
+/* 明细对比列头拖动排序：手柄可鼠标/触摸拖动，插入线标识落点 */
+.cmp-colth-drag {
+  display: inline-flex; align-items: center; justify-content: center;
+  padding: 3px 6px; border: 1px solid var(--line); border-radius: var(--r-sm);
+  background: var(--surface); color: var(--sub);
+  cursor: ew-resize; touch-action: none; user-select: none;
+  transition: border-color .15s, color .15s, background .15s;
+}
+.cmp-colth-drag:hover { border-color: var(--acc); color: var(--acc); }
+.cmp-colth-drag svg { width: 12px; height: 12px; }
+.cmp-col-th.cmp-dragging { opacity: .4; }
+.cmp-col-th.drop-before { box-shadow: inset 3px 0 0 var(--acc); }
+.cmp-col-th.drop-after { box-shadow: inset -3px 0 0 var(--acc); }
 .cmp-selbar {
   position: sticky; bottom: 12px; z-index: 60;
   display: flex; align-items: center; gap: 10px;
@@ -1654,21 +1675,38 @@ dialog.modal.ofv .modal-head {
 .cmp-close { background: none; border: none; color: var(--sub); font-size: 22px; line-height: 1; cursor: pointer; }
 .cmp-close:hover { color: var(--txt); }
 .cmp-layer-body { overflow: auto; padding: 14px 16px; }
-.cmp-table { border-collapse: collapse; width: 100%; font-size: 12.5px; }
+/* 明细对比：固定表头 + 独立滚动表体（横向由 JS 同步），视觉与吸顶版一致 */
+.cmp-layer-body-table {
+  display: flex; flex-direction: column; flex: 1 1 auto; min-height: 0;
+  overflow: hidden; padding: 0;
+}
+.cmp-head-fixed { flex: none; overflow: hidden; margin: 14px 16px 0; background: var(--surface); }
+.cmp-scroll-body { flex: 1 1 auto; min-height: 0; overflow: auto; margin: 0 16px 14px; }
+.cmp-table { border-collapse: separate; border-spacing: 0; width: 100%; font-size: 11.5px; }
 .cmp-table th, .cmp-table td {
-  border: 1px solid var(--line); padding: 7px 10px; text-align: left;
+  border: 0; border-right: 1px solid var(--line); border-bottom: 1px solid var(--line);
+  padding: 7px 10px; text-align: left;
   vertical-align: top; overflow-wrap: anywhere;
 }
+.cmp-table thead tr:first-child > * { border-top: 1px solid var(--line); }
+.cmp-table tr > *:first-child { border-left: 1px solid var(--line); }
 .cmp-table th { background: var(--surface-2); color: var(--sub); font-weight: 650; white-space: nowrap; }
 .cmp-table td { color: var(--txt); min-width: 150px; }
 .cmp-rowhead { min-width: 72px; }
+/* 明细对比：首列字段名横向吸顶（不参与资费排序） */
+.cmp-table th.cmp-rowhead {
+  position: sticky; left: 0; z-index: 1;
+  background: var(--surface-2);
+}
+.cmp-table-head thead th.cmp-rowhead { z-index: 3; }
+.cmp-namerow th.cmp-rowhead { z-index: 2; }
 .cmp-namerow td { font-weight: 750; }
 .cmp-diff td { background: color-mix(in oklab, var(--amber) 13%, transparent); }
 .cmp-diff th { color: var(--amber); }
 .cmp-same td { color: var(--sub); }
 .cmp-nodiff { text-align: center; padding: 24px !important; color: var(--sub); }
 .cmp-colth { display: flex; flex-direction: column; gap: 3px; align-items: flex-start; }
-.cmp-colth-p { font-size: 11px; font-weight: 400; opacity: .85; }
+.cmp-colth-p { font-size: inherit; font-weight: inherit; opacity: 1; }
 .cmp-tag {
   display: inline-flex; padding: 1px 7px; border-radius: 999px;
   font-size: 10.5px; font-weight: 750; line-height: 1.6;

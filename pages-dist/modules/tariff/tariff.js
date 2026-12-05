@@ -22,7 +22,7 @@ import { mdToSafeHtml, mdCreateEditor } from "../../shell/md.js";
 import { getPubConfig } from "../../shell/pubcfg.js";
 import { loadNotices, loadPlaceholders, applyPlaceholders, maybePromosOnSwitch, scopeMatch } from "../../shell/notice.js";
 import { shareLink } from "../../shell/share.js";
-import { initCompareBridge, compareOnShow, compareOnHide, favsOnShow } from "./compare.js?v=20261021r";
+import { initCompareBridge, compareOnShow, compareOnHide, favsOnShow } from "./compare.js?v=20261206d";
 
 const $ = (id) => document.getElementById(id);
 const cache = {};
@@ -459,12 +459,14 @@ function loadStats() {
 }
 
 function loadSnapshot(code) {
+  if (!code) return Promise.reject(new Error("省份未就绪"));
   return loadJson(`snapshots/snapshot_${code}.json`);
 }
 
 /* 跨运营商快照加载（资费对比/我的收藏用）：同 cache 层（key=carrier:path），
    当前运营商+省直接命中现有缓存零请求；失败由调用方处理（列显示重试/不标注） */
 function loadSnapFor(carrier, provCode) {
+  if (!provCode) return Promise.reject(new Error("省份未就绪"));
   const path = `snapshots/snapshot_${provCode}.json`;
   const ck = carrier + ":" + path;
   if (cache[ck]) return Promise.resolve(cache[ck]);
@@ -541,6 +543,18 @@ function fillProvSelects() {
 }
 
 function getProvCode() { const el = $("gProv"); return el ? el.value : "hun"; }
+
+/* 省份就绪守卫：空值时不发快照请求，等待数据引导 + 顶栏省份选择器初始化 */
+let provReadyPromise = null;
+function ensureProvReady() {
+  if (getProvCode()) return Promise.resolve(getProvCode());
+  if (provReadyPromise) return provReadyPromise;
+  provReadyPromise = ensureTariffBootstrapped()
+    .then(s => { if (s && !STATS) STATS = s; fillProvSelects(); return getProvCode(); })
+    .catch(() => "")
+    .finally(() => { provReadyPromise = null; });
+  return provReadyPromise;
+}
 
 function saveProvCode() { try { localStorage.setItem(PROV_KEY(), getProvCode()); } catch {} }
 
@@ -2121,6 +2135,7 @@ function ensureTariffBootstrapped() {
   if (bootstrapPromise) return bootstrapPromise;
   bootstrapPromise = loadStats().then(s => {
     bootstrapPromise = null;
+    STATS = s;
     renderCarrierSwitch(s.all_carriers);
     if (!ACTIVE_CARRIERS.length) { $("updateTime").textContent = "-"; return s; }   // 全站未启用运营商：保持空态
     if (!ACTIVE_CARRIERS.includes(currentCarrier)) { switchCarrier(ACTIVE_CARRIERS[0]); return s; }   // 当前运营商未启用：switchCarrier 自行引导（回总览）
@@ -2571,9 +2586,17 @@ function getListState(key) {
 }
 
 function renderList(type1Code) {
+  const listEl = $(t1Id(type1Code, "list"));
+  if (!getProvCode()) {
+    if (listEl) listEl.innerHTML = '<div class="loading">正在加载省份列表…</div>';
+    ensureProvReady().then(c => {
+      if (c) renderList(type1Code);
+      else if (listEl) listEl.innerHTML = '<div class="empty">省份列表加载失败，请刷新重试</div>';
+    });
+    return;
+  }
   const code = getProvCode();
   const st = getListState(type1Code + "_" + code);
-  const listEl = $(t1Id(type1Code, "list"));
 
   if (!st.items) {
     listEl.innerHTML = '<div class="loading">加载资费数据…</div>';
@@ -3028,6 +3051,36 @@ function toggleFavById(id, it) {
   }
   saveFavs();
   refreshFavBadges();
+}
+/* 对比页入口：按指定运营商/省份收藏或取消收藏（记录结构与 toggleFavById 一致） */
+function toggleFavEntry(carrier, provCode, id, entry) {
+  if (!carrier) return false;
+  const k = String(id);
+  const prov = provCode || FAV_LEGACY;
+  const cb = RAW_FAVS[carrier] = RAW_FAVS[carrier] || {};
+  const pb = cb[prov] = cb[prov] || {};
+  const lb = cb[FAV_LEGACY];
+  const hitPb = Object.prototype.hasOwnProperty.call(pb, k);
+  const hitLb = !!lb && Object.prototype.hasOwnProperty.call(lb, k);
+  if (hitPb || hitLb) {
+    delete pb[k];
+    if (lb) delete lb[k];
+    if (!Object.keys(pb).length && prov !== FAV_LEGACY) delete cb[prov];
+    if (lb && !Object.keys(lb).length) delete cb[FAV_LEGACY];
+    if (!Object.keys(cb).length) delete RAW_FAVS[carrier];
+    saveFavs();
+    refreshFavBadges();
+    return false;
+  }
+  const f = Object.assign({}, (entry && entry.fields) || {});
+  if (f && entry && !f["资费类型"]) {
+    const catName = [TYPE1_MAP[entry.type1], TYPE2_MAP[entry.type2]].filter(Boolean).join("·");
+    if (catName) f["资费类型"] = catName;
+  }
+  pb[k] = { n: (entry && entry.name) || "", p: f["资费标准"] || "", t: Date.now(), f, a: (entry && entry.attr) || "1" };
+  saveFavs();
+  refreshFavBadges();
+  return true;
 }
 function saveFavs() {
   try { localStorage.setItem(FAV_KEY_V2, JSON.stringify(RAW_FAVS)); } catch {}
@@ -4601,8 +4654,10 @@ function initTariff() {
     areaCn,
     goTab,
     ensureBoot: ensureTariffBootstrapped,
+    ensureProvReady,
     favRaw: () => RAW_FAVS,
     removeFav: removeFavBy,
+    toggleFavEntry,
   });
   $("refreshBtn").addEventListener("click", doCheck);
 

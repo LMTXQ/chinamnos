@@ -31,7 +31,8 @@ const NOTE_KEYS = ["其他说明", "超出资费说明", "其他服务内容", "
 const CMP_IMPORTS_KEY = "chinamnos_v2_compare_imports";
 const CMP_SEL_KEY = "chinamnos_v2_compare_sel";
 const CMP_CARRIERS_KEY = "chinamnos_v2_compare_carriers";
-const CMP_MAX = 12;   // 明细对比列数上限（12 列横向滚动查看；手机端窄屏由明细层横向滚动兜底）
+const CMP_QMODE_KEY = "chinamnos_v2_compare_qmode";
+const CMP_MAX = 30;   // 明细对比列数上限（30 列横向滚动查看；手机端窄屏由明细层横向滚动兜底）
 
 /* ── 状态 ── */
 let cmpProv = "";          // 对比省（独立于顶栏；收藏模式下可为 "" = 全部）
@@ -39,6 +40,8 @@ let cmpSort = "time";      // 排序方式（time=最新上架 / price=按价格
 let cmpDir = -1;           // 方向（-1 降序 / 1 升序；time 固定降序，price 可切换）
 let cmpCarriers = [];      // 用户所选运营商（默认空 = 未加载，手动「加载对比」生效）
 let cmpQuery = "";         // 搜索词（在所选快照内过滤）
+let cmpQMode = "all";      // 搜索范围：all=名称+全部字段 / name=仅名称（与资费列表同机制）
+try { cmpQMode = localStorage.getItem(CMP_QMODE_KEY) === "name" ? "name" : "all"; } catch { /* */ }
 let cmpLoaded = false;     // 是否已执行过加载（区分"未加载提示"与"加载完成"）
 try {
   const saved = JSON.parse(localStorage.getItem(CMP_CARRIERS_KEY) || "[]");
@@ -133,6 +136,13 @@ function provLabel(code) { return CB.provName(code) || code; }
 function carrierName(c) { return CB.carrierName(c) || c; }
 function liveEntry(carrier, prov, it) {
   return { key: `live:${carrier}:${prov}:${it.id}`, kind: "live", carrier, prov, id: String(it.id), name: it.name || "", fields: it.fields || {}, attr: it.tariff_attr || "1" };
+}
+/* 对比层收藏状态：按条目自身运营商/省份判断（导入条目无归属，不参与收藏） */
+function isFavEntry(en) {
+  if (!en || en.kind === "import" || !en.carrier) return false;
+  const cb = (CB.favRaw() || {})[en.carrier] || {};
+  const pb = cb[en.prov || ""] || {};
+  return Object.prototype.hasOwnProperty.call(pb, String(en.id));
 }
 /* 收藏按运营商拆桶，展平为快照同构条目（f 为收藏时完整字段快照，prov 保留原省） */
 function favItemsFor(c) {
@@ -235,6 +245,56 @@ function syncSelbars(root) {
   if (cmpLayerOpen) renderCmpLayer();
 }
 
+/* 按当前搜索/筛选顺序批量加入：列顺序 → 列内当前排序，跳过已选，最多到 CMP_MAX */
+function addSearchResults(el) {
+  const q = norm(cmpQuery);
+  if (!q) { toast("请先输入搜索关键词"); return; }
+  if (cmpSelMode || cmpImpMode) return;
+  let matched = 0, added = 0, blocked = 0;
+  el.querySelectorAll("#cmpGrid .cmp-col").forEach(col => {
+    const c = col.dataset.c;
+    const all = cmpColItems[c] || [];
+    all.forEach(a => {
+      const it = a[0];
+      if (cmpQMode === "name" ? !norm(it.name).includes(q) : !a[3].includes(q)) return;
+      if (cmpZero && !isZeroFeeF(it.fields)) return;
+      matched++;
+      const entry = it.isSelEntry ? it.isSelEntry
+        : (it.isFav
+          ? { key: `fav:${c}:${it.prov}:${it.id}`, kind: "fav", carrier: c, prov: it.prov, id: String(it.id), name: it.name || "", fields: it.fields || {} }
+          : liveEntry(c, cmpProv, it));
+      if (selected.has(entry.key)) return;
+      if (selected.size >= CMP_MAX) { blocked++; return; }
+      selected.set(entry.key, entry);
+      added++;
+    });
+  });
+  if (!matched) { toast("没有匹配的资费"); return; }
+  saveSel();
+  syncSelbars(el);
+  if (!added && blocked) toast(`对比列表已满（${CMP_MAX} 条），另有 ${blocked} 条未加入`);
+  else if (blocked) toast(`已加入 ${added} 条，达到上限 ${CMP_MAX} 条，另有 ${blocked} 条未加入`);
+  else if (!added) toast("没有可加入的新条目");
+  else toast(`已加入 ${added} 条`);
+}
+
+/* 「加入搜索结果」按钮仅在搜索词非空且存在匹配结果时显示 */
+function syncAddSearchBtn() {
+  const el = document.getElementById("view-compare");
+  const btn = el && el.querySelector("#cmpAddSearchBtn");
+  if (!btn) return;
+  const q = norm(cmpQuery);
+  let show = false;
+  if (q) {
+    show = [...el.querySelectorAll("#cmpGrid .cmp-col")].some(col => {
+      const all = cmpColItems[col.dataset.c] || [];
+      return all.some(a => (cmpQMode === "name" ? norm(a[0].name).includes(q) : a[3].includes(q))
+        && (!cmpZero || isZeroFeeF(a[0].fields)));
+    });
+  }
+  btn.hidden = !show;
+}
+
 /* ═══════════════ 资费对比视图 ═══════════════ */
 export async function compareOnShow() {
   const el = document.getElementById("view-compare");
@@ -243,7 +303,12 @@ export async function compareOnShow() {
   /* 默认当前运营商 + 当前省，进视图即自动加载（与资费页行为对齐）；
      收藏/已选/导入虚拟快照模式下 cmpProv 为 ""（全部）是合法态，不回填 */
   if (!cmpCarriers.length) { cmpCarriers = [CB.currentCarrier()]; saveCarriers(); }
-  if (!cmpProv && !cmpFavMode && !cmpSelMode && !cmpImpMode) cmpProv = CB.provCode();
+  if (!cmpProv && !cmpFavMode && !cmpSelMode && !cmpImpMode) {
+    cmpProv = CB.provCode();
+    if (!cmpProv && typeof CB.ensureProvReady === "function") {
+      try { cmpProv = await CB.ensureProvReady(); } catch { /* */ }
+    }
+  }
   cmpLoaded = true;
   renderCompare(el);
 }
@@ -269,7 +334,10 @@ function renderCompare(el) {
         ? `<span class="cmp-badge c-imp">${icon("download")} 导入清单</span>`
         : `<div class="seg carrier-switch" id="cmpCarrierSeg">${carrierChips}</div>
         <div class="topbar-prov" id="cmpProvPicker"></div>`}</div>
-      <input type="search" class="cmp-search" placeholder="在所选快照内搜索名称/字段…" value="${esc(cmpQuery)}">
+      <div class="cmp-search-wrap">
+        <button type="button" class="search-mode-btn${cmpQMode === "name" ? " name-mode" : ""}" id="cmpQModeBtn" title="切换搜索范围：全部内容（名称+字段） / 仅名称">${cmpQMode === "name" ? "仅名称" : "全部"}</button>
+        <input type="search" class="cmp-search" placeholder="${cmpQMode === "name" ? "搜索资费名称…" : "在所选快照内搜索名称/字段…"}" value="${esc(cmpQuery)}">
+      </div>
       <button type="button" class="btn ghost sm" data-act="cmpImport"><i data-icon="plus"></i>导入资费</button>
       ${imports.length ? `<button type="button" class="btn ghost sm" data-act="cmpImports">已导入 ${imports.length} 条</button>` : ""}
     </div>
@@ -284,6 +352,7 @@ function renderCompare(el) {
         <span class="cmp-tb-div"></span>
         <span class="filter-tit">筛选</span>
         <button type="button" class="filter-btn toggle-btn${cmpZero ? " active" : ""}" data-act="cmpZero">零元</button>
+        ${(!cmpSelMode && !cmpImpMode) ? `<button type="button" class="filter-btn" id="cmpAddSearchBtn" data-act="cmpAddSearch" hidden title="按当前搜索顺序加入对比，最多 ${CMP_MAX} 条">${icon("plus")} 加入搜索结果</button>` : ""}
         <button type="button" class="filter-btn toggle-btn${cmpFavMode ? " active" : ""}" data-act="cmpFavPick">${icon("star")} 从收藏选择</button>
         <button type="button" class="filter-btn toggle-btn${cmpSelMode ? " active" : ""}" data-act="cmpSelPick">${icon("check")} 从已选选择</button>
         <button type="button" class="filter-btn toggle-btn${cmpImpMode ? " active" : ""}" data-act="cmpImpPick">${icon("download")} 从导入选择</button>
@@ -311,19 +380,37 @@ function renderCompare(el) {
   }
   /* 搜索：在已加载快照内即时过滤（200ms 防抖，仅重渲列 body，不重新拉数据） */
   const searchEl = el.querySelector(".cmp-search");
+  const rerenderCols = () => {
+    if (!cmpLoaded) return;
+    /* 按实际渲染出的列重渲（含导入单列），保证收藏/已选/导入等虚拟快照模式下列也能刷新 */
+    el.querySelectorAll("#cmpGrid .cmp-col").forEach(col => {
+      const c = col.dataset.c;
+      cmpColPage[c] = 1;
+      renderColBody(col, c);
+    });
+  };
   let searchTimer = 0;
   searchEl.addEventListener("input", () => {
     clearTimeout(searchTimer);
     searchTimer = setTimeout(() => {
       cmpQuery = searchEl.value.trim();
-      if (!cmpLoaded) return;
-      CARRIER_ORDER.filter(c => cmpCarriers.includes(c)).forEach(c => {
-        cmpColPage[c] = 1;
-        const col = el.querySelector(`#cmpGrid .cmp-col[data-c="${c}"]`);
-        if (col) renderColBody(col, c);
-      });
+      rerenderCols();
+      syncAddSearchBtn();
     }, 200);
   });
+  /* 搜索范围切换：全部（名称+字段） / 仅名称，选择记忆 */
+  const qmodeBtn = el.querySelector("#cmpQModeBtn");
+  if (qmodeBtn) {
+    qmodeBtn.addEventListener("click", () => {
+      cmpQMode = cmpQMode === "name" ? "all" : "name";
+      try { localStorage.setItem(CMP_QMODE_KEY, cmpQMode); } catch { /* */ }
+      qmodeBtn.textContent = cmpQMode === "name" ? "仅名称" : "全部";
+      qmodeBtn.classList.toggle("name-mode", cmpQMode === "name");
+      searchEl.placeholder = cmpQMode === "name" ? "搜索资费名称…" : "在所选快照内搜索名称/字段…";
+      rerenderCols();
+      syncAddSearchBtn();
+    });
+  }
   el.addEventListener("click", cmpOnRootClick);
   mountIcons(el);
   if (cmpLoaded && cmpCarriers.length) renderColumns(el);
@@ -334,6 +421,10 @@ renderColumns.stamp = 0;   // 竞态守卫计数（快速切省时旧异步结�
 async function renderColumns(el) {
   const grid = el.querySelector("#cmpGrid");
   if (!grid) return;
+  if (!cmpFavMode && !cmpSelMode && !cmpImpMode && !cmpProv) {
+    grid.innerHTML = `<div class="empty" style="grid-column:1/-1;padding:48px 0">省份未就绪，请刷新重试</div>`;
+    return;
+  }
   const runStamp = ++renderColumns.stamp;   // 快速切省/切运营商竞态守卫：旧异步回来时已不渲染
   /* 已选模式下对比池含导入条目时追加独立「导入」列（导入无运营商归属，不与运营商列混排） */
   const cols = cmpImpMode
@@ -357,6 +448,8 @@ async function renderColumns(el) {
     if (col) {
       const its = imports.map(e => ({ id: e.id, name: e.name || "", fields: e.fields || {}, prov: "", isSelEntry: e }));
       if (!its.length) {
+        cmpColItems.imp = [];
+        cmpColPage.imp = 1;
         col.querySelector(".cmp-col-n").textContent = "0 条";
         col.querySelector(".cmp-col-body").innerHTML = `<div class="empty" style="padding:20px 8px">暂无导入条目<br><span style="font-size:12px;opacity:.75">点上方「导入资费」粘贴概要添加</span></div>`;
       } else {
@@ -373,6 +466,7 @@ async function renderColumns(el) {
     }
     mountIcons(grid);
     syncSelbars(el);
+    syncAddSearchBtn();
     return;
   }
   if (cmpFavMode || cmpSelMode) {
@@ -385,6 +479,8 @@ async function renderColumns(el) {
       if (!col) return;
       const its = src(c).filter(it => !cmpProv || it.prov === cmpProv);
       if (!its.length) {
+        cmpColItems[c] = [];
+        cmpColPage[c] = 1;
         col.querySelector(".cmp-col-n").textContent = "0 条";
         col.querySelector(".cmp-col-body").innerHTML = `<div class="empty" style="padding:20px 8px">${c === "imp" ? "暂无" : "该运营商暂无"}${cmpProv && c !== "imp" ? " " + esc(provLabel(cmpProv)) + " " : ""}${emptyTip(c)}</div>`;
         return;
@@ -402,6 +498,7 @@ async function renderColumns(el) {
     });
     mountIcons(grid);
     syncSelbars(el);
+    syncAddSearchBtn();
     return;
   }
   const results = await Promise.allSettled(cols.map(c => CB.loadSnapFor(c, cmpProv)));
@@ -433,6 +530,7 @@ async function renderColumns(el) {
   cmpLastKeys = cols.map(c => `${c}:snapshots/snapshot_${cmpProv}.json`);
   mountIcons(grid);
   syncSelbars(el);
+  syncAddSearchBtn();
 }
 const CMP_COL_BATCH = 50;  // 每列每页条数（与资费列表分页粒度一致；真实大省单快照上万条，全量 DOM 卡死移动端）
 const cmpColItems = {};    // 排序后各列完整数据（[it, price, flow, hay]），搜索过滤与分页共用
@@ -445,7 +543,9 @@ function renderColBody(col, c) {
   if (!body) return;
   const all = cmpColItems[c] || [];
   const q = norm(cmpQuery);
-  let filtered = q ? all.filter(a => a[3].includes(q)) : all.slice();
+  let filtered = q
+    ? all.filter(a => cmpQMode === "name" ? norm(a[0].name).includes(q) : a[3].includes(q))
+    : all.slice();
   if (cmpZero) filtered = filtered.filter(a => isZeroFeeF(a[0].fields));   // 零元业务筛选
   const totalPages = Math.max(1, Math.ceil(filtered.length / CMP_COL_BATCH));
   const page = Math.min(Math.max(cmpColPage[c] || 1, 1), totalPages);
@@ -514,15 +614,49 @@ function cmpOnRootClick(e) {
         const col = el.querySelector(`#cmpGrid .cmp-col[data-c="${c}"]`);
         if (col) renderColBody(col, c);
       });
+      syncAddSearchBtn();
       return;
     }
     if (act === "cmpFavPick") { toggleFavMode(); return; }
     if (act === "cmpSelPick") { toggleSelMode(); return; }
     if (act === "cmpImpPick") { toggleImpMode(); return; }
+    if (act === "cmpFavEntry") {
+      const en = selected.get(actBtn.dataset.colKey || "");
+      if (en && en.carrier) {
+        const nowFav = CB.toggleFavEntry(en.carrier, en.prov, en.id, en);
+        toast(nowFav ? "已收藏" : "已取消收藏");
+        renderCmpLayer();
+        if (cmpFavMode) {
+          const el = document.getElementById("view-compare");
+          if (el) renderColumns(el);
+        }
+      }
+      return;
+    }
+    if (act === "cmpRemoveEntry") {
+      const key = actBtn.dataset.colKey || "";
+      if (selected.has(key)) {
+        selected.delete(key);
+        saveSel();
+        const el = document.getElementById("view-compare");
+        if (el) {
+          syncSelbars(el);
+          if (cmpSelMode) renderColumns(el);
+        }
+        renderCmpLayer();
+        toast("已从对比中删除");
+      }
+      return;
+    }
     if (act === "cmpColDetail") {
       let entry = null;
       try { entry = JSON.parse(actBtn.dataset.detail || ""); } catch { /* */ }
       if (entry) openCmpModal(entry);
+      return;
+    }
+    if (act === "cmpAddSearch") {
+      const el = document.getElementById("view-compare");
+      if (el) addSearchResults(el);
       return;
     }
     if (act === "cmpImport") { openImport(); return; }
@@ -604,6 +738,148 @@ function closeCmpLayer() {
   if (mh) mh.innerHTML = "";
 }
 
+/* 拖动列头调整对比顺序：selected 的插入序即列序，重排后持久化 */
+function moveSelectedKey(fromKey, toKey, after) {
+  if (!fromKey || !toKey || fromKey === toKey) return false;
+  const arr = [...selected.entries()];
+  const fromIdx = arr.findIndex(([k]) => k === fromKey);
+  if (fromIdx < 0) return false;
+  const [moved] = arr.splice(fromIdx, 1);
+  let toIdx = arr.findIndex(([k]) => k === toKey);
+  if (toIdx < 0) return false;
+  if (after) toIdx += 1;
+  arr.splice(toIdx, 0, moved);
+  selected.clear();
+  arr.forEach(([k, v]) => selected.set(k, v));
+  saveSel();
+  return true;
+}
+
+/* 列头拖拽：window 级 Pointer Events，鼠标/触摸/触控笔统一；仅手柄可拖，避免与横向滚动/详情按钮冲突 */
+function bindColDrag(host) {
+  let dragKey = "", dropTh = null, dropAfter = false;
+  const layer = host.querySelector(".cmp-layer");
+  const clearMarks = () => host.querySelectorAll(".cmp-col-th").forEach(th =>
+    th.classList.remove("cmp-dragging", "drop-before", "drop-after"));
+  host.querySelectorAll(".cmp-colth-drag").forEach(handle => {
+    handle.addEventListener("pointerdown", (e) => {
+      if (!e.isPrimary || (e.button != null && e.button !== 0)) return;
+      const th = handle.closest("th.cmp-col-th");
+      if (!th) return;
+      e.preventDefault();
+      /* 自动识别真正可横向滚动的祖先，兼容不同浏览器/嵌套容器；无横向溢出则不启用 */
+      let scroller = null;
+      for (let el = th.parentElement; el && el !== document.body; el = el.parentElement) {
+        const ox = getComputedStyle(el).overflowX;
+        if (/(auto|scroll)/.test(ox) && el.scrollWidth > el.clientWidth + 1) { scroller = el; break; }
+      }
+      /* 固定表头结构下列头不在滚动容器内，横向滚动统一驱动表体 */
+      if (!scroller) scroller = host.querySelector(".cmp-scroll-body");
+      const prevSB = scroller ? scroller.style.scrollBehavior : "";
+      if (scroller) scroller.style.scrollBehavior = "auto";
+      let dragActive = true, rafId = 0, lastX = e.clientX, lastY = e.clientY, onUp = null, onCancel = null;
+      dragKey = th.dataset.colKey;
+      th.classList.add("cmp-dragging");
+
+      /* 落点按横向坐标取最近列头，不依赖 elementFromPoint（触摸端更稳定） */
+      const updateDropAt = (x) => {
+        const ths = [...host.querySelectorAll("th.cmp-col-th")];
+        ths.forEach(t => t.classList.remove("drop-before", "drop-after"));
+        dropTh = null;
+        dropAfter = false;
+        if (!ths.length) return;
+        let target = null, after = false;
+        const stick = host.querySelector("thead th.cmp-rowhead");
+        const stickRight = stick ? stick.getBoundingClientRect().right : 0;
+        if (x < stickRight) {
+          /* 指针落在固定首列上：按插入到第一条资费之前处理 */
+          target = ths[0]; after = false;
+        } else {
+          for (const t of ths) {
+            const r = t.getBoundingClientRect();
+            if (x >= r.left && x <= r.right) { target = t; after = x > r.left + r.width / 2; break; }
+          }
+          if (!target) {
+            const first = ths[0].getBoundingClientRect();
+            const last = ths[ths.length - 1].getBoundingClientRect();
+            if (x < first.left) { target = ths[0]; after = false; }
+            else if (x > last.right) { target = ths[ths.length - 1]; after = true; }
+          }
+        }
+        if (!target || target === th) return;
+        dropTh = target;
+        dropAfter = after;
+        target.classList.add(after ? "drop-after" : "drop-before");
+      };
+
+      const stopAutoScroll = () => {
+        if (rafId) { cancelAnimationFrame(rafId); rafId = 0; }
+      };
+      /* 边缘自动横向滚动：持续循环，离开边缘/松手时停止 */
+      const autoScroll = () => {
+        rafId = 0;
+        if (!dragActive || !scroller) return;
+        const r = scroller.getBoundingClientRect();
+        const yRect = layer ? layer.getBoundingClientRect() : r;
+        if (lastY < yRect.top - 20 || lastY > yRect.bottom + 20) return;
+        const EDGE = 60, MAX_STEP = 18;
+        let dx = 0;
+        if (lastX < r.left + EDGE) dx = -Math.ceil(MAX_STEP * Math.min(1, (r.left + EDGE - lastX) / EDGE));
+        else if (lastX > r.right - EDGE) dx = Math.ceil(MAX_STEP * Math.min(1, (lastX - (r.right - EDGE)) / EDGE));
+        if (!dx) return;
+        scroller.scrollLeft += dx;
+        updateDropAt(lastX);
+        rafId = requestAnimationFrame(autoScroll);
+      };
+      const ensureAutoScroll = () => {
+        if (!scroller || rafId) return;
+        const r = scroller.getBoundingClientRect();
+        const yRect = layer ? layer.getBoundingClientRect() : r;
+        if (lastY < yRect.top - 20 || lastY > yRect.bottom + 20) return;
+        const EDGE = 60;
+        if (lastX < r.left + EDGE || lastX > r.right - EDGE) rafId = requestAnimationFrame(autoScroll);
+      };
+      const onMove = (ev) => {
+        if (!dragActive || ev.pointerId !== e.pointerId) return;
+        if (ev.cancelable) ev.preventDefault();
+        lastX = ev.clientX;
+        lastY = ev.clientY;
+        updateDropAt(lastX);
+        ensureAutoScroll();
+      };
+      const finish = () => {
+        if (!dragActive) return;
+        dragActive = false;
+        stopAutoScroll();
+        window.removeEventListener("pointermove", onMove);
+        window.removeEventListener("pointerup", onUp);
+        window.removeEventListener("pointercancel", onCancel);
+        if (scroller) scroller.style.scrollBehavior = prevSB;
+        const prevScrollLeft = scroller ? scroller.scrollLeft : 0;
+        const moved = dropTh ? moveSelectedKey(dragKey, dropTh.dataset.colKey, dropAfter) : false;
+        dragKey = "";
+        dropTh = null;
+        dropAfter = false;
+        clearMarks();
+        if (moved) {
+          renderCmpLayer();
+          const nextBody = host.querySelector(".cmp-scroll-body");
+          if (nextBody) nextBody.scrollLeft = prevScrollLeft;
+          if (cmpSelMode) {
+            const el = document.getElementById("view-compare");
+            if (el) renderColumns(el);
+          }
+        }
+      };
+      onUp = (ev) => { if (ev.pointerId === e.pointerId) finish(); };
+      onCancel = (ev) => { if (ev.pointerId === e.pointerId) finish(); };
+      window.addEventListener("pointermove", onMove, { passive: false });
+      window.addEventListener("pointerup", onUp);
+      window.addEventListener("pointercancel", onCancel);
+    });
+  });
+}
+
 function renderCmpLayer() {
   const host = document.getElementById("cmpLayerHost");
   if (!host || !cmpLayerOpen) return;
@@ -628,12 +904,19 @@ function renderCmpLayer() {
       else if (k === "适用地区") v = CB.areaCn ? CB.areaCn(v) : v;
       return `<td>${esc(String(v))}</td>`;
     }).join("");
-    return `<tr class="${diff ? "cmp-diff" : "cmp-same"}"><th>${esc(k)}</th>${cells}</tr>`;
+    return `<tr class="${diff ? "cmp-diff" : "cmp-same"}"><th class="cmp-rowhead">${esc(k)}</th>${cells}</tr>`;
   }).join("");
-  const nameRow = `<tr class="cmp-namerow"><th>名称</th>${entries.map(en => `<td>${esc(en.name || "—")}</td>`).join("")}</tr>`;
+  const nameRow = `<tr class="cmp-namerow"><th class="cmp-rowhead">名称</th>${entries.map(en => `<td>${esc(en.name || "—")}</td>`).join("")}</tr>`;
   const cols = entries.map(en => {
-    const tag = en.kind === "import" ? `<span class="cmp-tag imp">导入</span>` : en.kind === "fav" ? `<span class="cmp-tag fav">收藏</span>` : "";
-    return `<th><div class="cmp-colth"><span class="cmp-badge c-${esc(en.carrier)}">${esc(carrierName(en.carrier))}</span>${tag}<span class="cmp-colth-p">${esc(en.prov ? provLabel(en.prov) : "")}</span><button type="button" class="btn ghost sm cmp-colth-detail" data-act="cmpColDetail" data-detail="${esc(JSON.stringify(en))}" title="查看该条资费详情">${icon("list")} 详情</button></div></th>`;
+    const fav = isFavEntry(en);
+    const favLabel = fav ? "取消收藏" : "收藏";
+    const favBtn = en.kind === "import" ? "" :
+      `<button type="button" class="btn ghost sm cmp-colth-act" data-act="cmpFavEntry" data-col-key="${esc(en.key)}" title="${favLabel}" aria-label="${favLabel}">${fav ? icon("starFill") : icon("star")}</button>`;
+    const provTxt = en.prov ? ` ·${provLabel(en.prov)}` : "";
+    const badge = en.kind === "import"
+      ? `<span class="cmp-badge c-imp">${icon("download")} 导入</span>`
+      : `<span class="cmp-badge c-${esc(en.carrier)}">${esc(carrierName(en.carrier))}<span class="cmp-colth-p">${esc(provTxt)}</span></span>`;
+    return `<th class="cmp-col-th" data-col-key="${esc(en.key)}"><div class="cmp-colth"><div class="cmp-colth-id"><span class="cmp-colth-drag" title="拖动调整列顺序" aria-label="拖动调整列顺序"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><circle cx="9" cy="5.5" r="1.7"/><circle cx="15" cy="5.5" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18.5" r="1.7"/><circle cx="15" cy="18.5" r="1.7"/></svg></span>${badge}</div><div class="cmp-colth-acts"><button type="button" class="btn ghost sm cmp-colth-act cmp-colth-detail" data-act="cmpColDetail" data-detail="${esc(JSON.stringify(en))}" title="查看该条资费详情">${icon("list")} 详情</button>${favBtn}<button type="button" class="btn ghost sm cmp-colth-act" data-act="cmpRemoveEntry" data-col-key="${esc(en.key)}" title="从对比中删除" aria-label="从对比中删除">${icon("trash")}</button></div></div></th>`;
   }).join("");
   host.innerHTML = `
   <div class="cmp-mask open" data-act="cmpMaskClose">
@@ -645,13 +928,49 @@ function renderCmpLayer() {
           <button type="button" class="cmp-close" data-act="cmpLayerClose" aria-label="关闭">&times;</button>
         </span>
       </div>
-      <div class="cmp-layer-body">
-        <table class="cmp-table"><thead><tr><th class="cmp-rowhead"></th>${cols}</tr></thead>
-        <tbody>${nameRow}${rows || `<tr><td colspan="${entries.length + 1}" class="cmp-nodiff">所选条目字段完全一致</td></tr>`}</tbody></table>
+      <div class="cmp-layer-body cmp-layer-body-table">
+        <div class="cmp-head-fixed">
+          <table class="cmp-table cmp-table-head"><thead><tr><th class="cmp-rowhead"></th>${cols}</tr></thead><tbody>${nameRow}</tbody></table>
+        </div>
+        <div class="cmp-scroll-body">
+          <table class="cmp-table cmp-table-body"><tbody>${rows || `<tr><td colspan="${entries.length + 1}" class="cmp-nodiff">所选条目字段完全一致</td></tr>`}</tbody></table>
+        </div>
       </div>
     </div>
   </div>`;
   mountIcons(host);
+  bindColDrag(host);
+  /* 固定表头 + 滚动表体：按表体首行实际列宽生成共享 colgroup，保证两张表列对齐 */
+  const cmpHeadTable = host.querySelector(".cmp-table-head");
+  const cmpBodyTable = host.querySelector(".cmp-table-body");
+  const cmpHeadFixed = host.querySelector(".cmp-head-fixed");
+  const cmpScrollBody = host.querySelector(".cmp-scroll-body");
+  if (cmpHeadTable && cmpBodyTable) {
+    const sampleRow = cmpBodyTable.querySelector("tbody tr:not(.cmp-nodiff)");
+    const sampleCells = sampleRow ? [...sampleRow.children] : [...cmpHeadTable.querySelectorAll("thead tr > *")];
+    const widths = sampleCells.map((c, i) => Math.max(c.getBoundingClientRect().width, i === 0 ? 72 : 150));
+    const tableW = Math.max(widths.reduce((a, b) => a + b, 0),
+      cmpScrollBody ? cmpScrollBody.clientWidth : 0);
+    [cmpHeadTable, cmpBodyTable].forEach(t => {
+      t.style.tableLayout = "fixed";
+      t.style.width = tableW + "px";
+      const cg = document.createElement("colgroup");
+      widths.forEach(w => {
+        const col = document.createElement("col");
+        col.style.width = w + "px";
+        cg.appendChild(col);
+      });
+      t.insertBefore(cg, t.firstChild);
+    });
+  }
+  if (cmpHeadFixed && cmpScrollBody) {
+    let syncRaf = 0;
+    const syncHead = () => { syncRaf = 0; cmpHeadFixed.scrollLeft = cmpScrollBody.scrollLeft; };
+    cmpScrollBody.addEventListener("scroll", () => {
+      if (!syncRaf) syncRaf = requestAnimationFrame(syncHead);
+    }, { passive: true });
+    syncHead();
+  }
   host.querySelector(".cmp-mask").addEventListener("click", (e) => {
     if (e.target.dataset.act === "cmpMaskClose") closeCmpLayer();
   });
