@@ -32,6 +32,8 @@ const CMP_IMPORTS_KEY = "chinamnos_v2_compare_imports";
 const CMP_SEL_KEY = "chinamnos_v2_compare_sel";
 const CMP_CARRIERS_KEY = "chinamnos_v2_compare_carriers";
 const CMP_QMODE_KEY = "chinamnos_v2_compare_qmode";
+/* 列头图标：list 图标旋转 90°（三条竖线 + 顶部三点），与行头图标同风格 */
+const COLHEAD_ICON = '<svg viewBox="0 0 24 24" width="24" height="24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 8v13M12 8v13M18 8v13M6 3.5h.01M12 3.5h.01M18 3.5h.01"/></svg>';
 const CMP_MAX = 30;   // 明细对比列数上限（30 列横向滚动查看；手机端窄屏由明细层横向滚动兜底）
 
 /* ── 状态 ── */
@@ -723,6 +725,10 @@ function cmpOnRootClick(e) {
 
 /* ═══════════════ 明细对比层 ═══════════════ */
 let diffOnly = false;
+let hideRowhead = false;   // 隐藏左侧字段名列
+try { hideRowhead = localStorage.getItem("chinamnos_cmp_hide_rowhead") === "1"; } catch { /* */ }
+let hideColhead = false;   // 隐藏顶部列头行
+try { hideColhead = localStorage.getItem("chinamnos_cmp_hide_colhead") === "1"; } catch { /* */ }
 
 function openCmpLayer() {
   const host = document.getElementById("cmpLayerHost");
@@ -736,6 +742,20 @@ function closeCmpLayer() {
   if (host) host.innerHTML = "";
   const mh = document.getElementById("cmpModalHost");   // 明细层关闭时顺带清详情弹窗，防残留遮罩
   if (mh) mh.innerHTML = "";
+}
+
+/* 隐藏/显示左侧字段名列 */
+function toggleRowhead() {
+  hideRowhead = !hideRowhead;
+  try { localStorage.setItem("chinamnos_cmp_hide_rowhead", hideRowhead ? "1" : "0"); } catch { /* */ }
+  renderCmpLayer();
+}
+
+/* 隐藏/显示顶部列头行 */
+function toggleColhead() {
+  hideColhead = !hideColhead;
+  try { localStorage.setItem("chinamnos_cmp_hide_colhead", hideColhead ? "1" : "0"); } catch { /* */ }
+  renderCmpLayer();
 }
 
 /* 智能排序：按资费标准从低到高重排对比列（无价格/无法解析排最后，同价保持原序） */
@@ -923,9 +943,9 @@ function renderCmpLayer() {
       else if (k === "适用地区") v = CB.areaCn ? CB.areaCn(v) : v;
       return `<td>${esc(String(v))}</td>`;
     }).join("");
-    return `<tr class="${diff ? "cmp-diff" : "cmp-same"}"><th class="cmp-rowhead">${esc(k)}</th>${cells}</tr>`;
+    return `<tr class="${diff ? "cmp-diff" : "cmp-same"}">${hideRowhead ? "" : `<th class="cmp-rowhead">${esc(k)}</th>`}${cells}</tr>`;
   }).join("");
-  const nameRow = `<tr class="cmp-namerow"><th class="cmp-rowhead">名称</th>${entries.map(en => `<td>${esc(en.name || "—")}</td>`).join("")}</tr>`;
+  const nameRow = `<tr class="cmp-namerow">${hideRowhead ? "" : `<th class="cmp-rowhead">名称</th>`}${entries.map(en => `<td>${esc(en.name || "—")}</td>`).join("")}</tr>`;
   const cols = entries.map(en => {
     const fav = isFavEntry(en);
     const favLabel = fav ? "取消收藏" : "收藏";
@@ -935,7 +955,7 @@ function renderCmpLayer() {
     const badge = en.kind === "import"
       ? `<span class="cmp-badge c-imp">${icon("download")} 导入</span>`
       : `<span class="cmp-badge c-${esc(en.carrier)}">${esc(carrierName(en.carrier))}<span class="cmp-colth-p">${esc(provTxt)}</span></span>`;
-    return `<th class="cmp-col-th" data-col-key="${esc(en.key)}"><div class="cmp-colth"><div class="cmp-colth-id"><span class="cmp-colth-drag" title="拖动调整列顺序" aria-label="拖动调整列顺序"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><circle cx="9" cy="5.5" r="1.7"/><circle cx="15" cy="5.5" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18.5" r="1.7"/><circle cx="15" cy="18.5" r="1.7"/></svg></span>${badge}</div><div class="cmp-colth-acts"><button type="button" class="btn ghost sm cmp-colth-act cmp-colth-detail" data-act="cmpColDetail" data-detail="${esc(JSON.stringify(en))}" title="查看该条资费详情">${icon("list")} 详情</button>${favBtn}<button type="button" class="btn ghost sm cmp-colth-act" data-act="cmpRemoveEntry" data-col-key="${esc(en.key)}" title="从对比中删除" aria-label="从对比中删除">${icon("trash")}</button></div></div></th>`;
+    return `<th class="cmp-col-th" data-col-key="${esc(en.key)}"><div class="cmp-colth"><div class="cmp-colth-id"><span class="cmp-colth-drag" title="拖动调整列顺序" aria-label="拖动调整列顺序"><svg viewBox="0 0 24 24" width="12" height="12" fill="currentColor" aria-hidden="true"><circle cx="9" cy="5.5" r="1.7"/><circle cx="15" cy="5.5" r="1.7"/><circle cx="9" cy="12" r="1.7"/><circle cx="15" cy="12" r="1.7"/><circle cx="9" cy="18.5" r="1.7"/><circle cx="15" cy="18.5" r="1.7"/></svg></span>${badge}</div><div class="cmp-colth-acts"><button type="button" class="btn ghost sm cmp-colth-act cmp-colth-detail" data-act="cmpColDetail" data-detail="${esc(JSON.stringify(en))}" title="查看该条资费详情">${icon("grid")} 详情</button>${favBtn}<button type="button" class="btn ghost sm cmp-colth-act" data-act="cmpRemoveEntry" data-col-key="${esc(en.key)}" title="从对比中删除" aria-label="从对比中删除">${icon("trash")}</button></div></div></th>`;
   }).join("");
   host.innerHTML = `
   <div class="cmp-mask open" data-act="cmpMaskClose">
@@ -943,17 +963,19 @@ function renderCmpLayer() {
       <div class="cmp-layer-head">
         <span class="cmp-layer-title">${icon("scale")} 资费明细对比（${entries.length} 条）</span>
         <span class="cmp-layer-acts">
-          <button type="button" class="btn ghost sm" data-act="cmpSmartSort">${icon("trendingUp")} 智能排序</button>
-          <button type="button" class="btn ghost sm${diffOnly ? " primary-soft" : ""}" data-act="cmpDiffOnly">${diffOnly ? icon("check") + "仅看差异" : icon("filter") + "仅看差异"}</button>
+          <button type="button" class="btn ghost sm${hideRowhead ? " primary-soft" : ""}" data-act="cmpRowhead" title="${hideRowhead ? "显示行头" : "隐藏行头"}" aria-label="${hideRowhead ? "显示行头" : "隐藏行头"}">${icon("list")}<span class="cmp-layer-btn-txt"> ${hideRowhead ? "显示行头" : "隐藏行头"}</span></button>
+          <button type="button" class="btn ghost sm${hideColhead ? " primary-soft" : ""}" data-act="cmpColhead" title="${hideColhead ? "显示列头" : "隐藏列头"}" aria-label="${hideColhead ? "显示列头" : "隐藏列头"}">${COLHEAD_ICON}<span class="cmp-layer-btn-txt"> ${hideColhead ? "显示列头" : "隐藏列头"}</span></button>
+          <button type="button" class="btn ghost sm" data-act="cmpSmartSort" title="智能排序" aria-label="智能排序">${icon("trendingUp")}<span class="cmp-layer-btn-txt"> 智能排序</span></button>
+          <button type="button" class="btn ghost sm${diffOnly ? " primary-soft" : ""}" data-act="cmpDiffOnly" title="仅看差异" aria-label="仅看差异">${diffOnly ? icon("check") : icon("filter")}<span class="cmp-layer-btn-txt"> 仅看差异</span></button>
           <button type="button" class="cmp-close" data-act="cmpLayerClose" aria-label="关闭">&times;</button>
         </span>
       </div>
       <div class="cmp-layer-body cmp-layer-body-table">
         <div class="cmp-head-fixed">
-          <table class="cmp-table cmp-table-head"><thead><tr><th class="cmp-rowhead"></th>${cols}</tr></thead><tbody>${nameRow}</tbody></table>
+          <table class="cmp-table cmp-table-head${hideColhead ? " no-colhead" : ""}">${hideColhead ? "" : `<thead><tr>${hideRowhead ? "" : `<th class="cmp-rowhead"></th>`}${cols}</tr></thead>`}<tbody>${nameRow}</tbody></table>
         </div>
         <div class="cmp-scroll-body">
-          <table class="cmp-table cmp-table-body"><tbody>${rows || `<tr><td colspan="${entries.length + 1}" class="cmp-nodiff">所选条目字段完全一致</td></tr>`}</tbody></table>
+          <table class="cmp-table cmp-table-body"><tbody>${rows || `<tr><td colspan="${entries.length + (hideRowhead ? 0 : 1)}" class="cmp-nodiff">所选条目字段完全一致</td></tr>`}</tbody></table>
         </div>
       </div>
     </div>
@@ -967,8 +989,12 @@ function renderCmpLayer() {
   const cmpScrollBody = host.querySelector(".cmp-scroll-body");
   if (cmpHeadTable && cmpBodyTable) {
     const sampleRow = cmpBodyTable.querySelector("tbody tr:not(.cmp-nodiff)");
-    const sampleCells = sampleRow ? [...sampleRow.children] : [...cmpHeadTable.querySelectorAll("thead tr > *")];
-    const widths = sampleCells.map((c, i) => Math.max(c.getBoundingClientRect().width, i === 0 ? 72 : 150));
+    const headSample = cmpHeadTable.querySelector("thead tr") || cmpHeadTable.querySelector("tbody tr");
+    const sampleCells = sampleRow ? [...sampleRow.children] : (headSample ? [...headSample.children] : []);
+    const widths = sampleCells.map((c, i) => Math.max(
+      c.getBoundingClientRect().width,
+      (!hideRowhead && i === 0) ? 72 : 150
+    ));
     const tableW = Math.max(widths.reduce((a, b) => a + b, 0),
       cmpScrollBody ? cmpScrollBody.clientWidth : 0);
     [cmpHeadTable, cmpBodyTable].forEach(t => {
@@ -997,6 +1023,8 @@ function renderCmpLayer() {
   host.querySelector("[data-act='cmpLayerClose']").addEventListener("click", closeCmpLayer);
   host.querySelector("[data-act='cmpDiffOnly']").addEventListener("click", () => { diffOnly = !diffOnly; renderCmpLayer(); });
   host.querySelector("[data-act='cmpSmartSort']").addEventListener("click", sortSelectedByPrice);
+  host.querySelector("[data-act='cmpRowhead']").addEventListener("click", toggleRowhead);
+  host.querySelector("[data-act='cmpColhead']").addEventListener("click", toggleColhead);
 }
 
 /* ═══════════════ 导入（严格反向匹配【复制资费概要】格式） ═══════════════ */
