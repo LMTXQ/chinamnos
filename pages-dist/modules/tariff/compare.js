@@ -738,6 +738,25 @@ function closeCmpLayer() {
   if (mh) mh.innerHTML = "";
 }
 
+/* 智能排序：按资费标准从低到高重排对比列（无价格/无法解析排最后，同价保持原序） */
+function sortSelectedByPrice() {
+  const arr = [...selected.entries()];
+  arr.sort((a, b) => {
+    const pa = priceNum(a[1].fields), pb = priceNum(b[1].fields);
+    if (pa === pb) return 0;
+    return pa < pb ? -1 : 1;
+  });
+  selected.clear();
+  arr.forEach(([k, v]) => selected.set(k, v));
+  saveSel();
+  renderCmpLayer();
+  if (cmpSelMode) {
+    const el = document.getElementById("view-compare");
+    if (el) renderColumns(el);
+  }
+  toast("已按资费标准从低到高排序");
+}
+
 /* 拖动列头调整对比顺序：selected 的插入序即列序，重排后持久化 */
 function moveSelectedKey(fromKey, toKey, after) {
   if (!fromKey || !toKey || fromKey === toKey) return false;
@@ -924,6 +943,7 @@ function renderCmpLayer() {
       <div class="cmp-layer-head">
         <span class="cmp-layer-title">${icon("scale")} 资费明细对比（${entries.length} 条）</span>
         <span class="cmp-layer-acts">
+          <button type="button" class="btn ghost sm" data-act="cmpSmartSort">${icon("trendingUp")} 智能排序</button>
           <button type="button" class="btn ghost sm${diffOnly ? " primary-soft" : ""}" data-act="cmpDiffOnly">${diffOnly ? icon("check") + "仅看差异" : icon("filter") + "仅看差异"}</button>
           <button type="button" class="cmp-close" data-act="cmpLayerClose" aria-label="关闭">&times;</button>
         </span>
@@ -976,6 +996,7 @@ function renderCmpLayer() {
   });
   host.querySelector("[data-act='cmpLayerClose']").addEventListener("click", closeCmpLayer);
   host.querySelector("[data-act='cmpDiffOnly']").addEventListener("click", () => { diffOnly = !diffOnly; renderCmpLayer(); });
+  host.querySelector("[data-act='cmpSmartSort']").addEventListener("click", sortSelectedByPrice);
 }
 
 /* ═══════════════ 导入（严格反向匹配【复制资费概要】格式） ═══════════════ */
