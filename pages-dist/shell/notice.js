@@ -94,7 +94,7 @@ function closeNoticeModal(result) {
 function onNoticeKeydown(e) {
   if (e.key === "Escape" && _active && _active.mode === "closable") closeNoticeModal("close");
 }
-function openNoticeModal({ ns, title, bodyHtml, mode, checkboxText }) {
+function openNoticeModal({ ns, title, bodyHtml, mode, checkboxText, metaText }) {
   return new Promise((resolve) => {
     const mask = document.createElement("div");
     mask.className = "ng-mask" + (mode === "must" ? " ng-must" : "");
@@ -107,7 +107,15 @@ function openNoticeModal({ ns, title, bodyHtml, mode, checkboxText }) {
       '<button type="button" class="btn primary" id="ngAck"></button>' +
       "</div></div>";
     mask.querySelector(".ng-head-t").textContent = title;
-    mask.querySelector(".ng-body").innerHTML = bodyHtml;
+    const bodyEl = mask.querySelector(".ng-body");
+    /* 可选的小字副信息（如站点更新日期）：传了才渲染，公告/推广不传则无此行 */
+    if (metaText) {
+      const meta = document.createElement("div");
+      meta.className = "ng-meta";
+      meta.textContent = String(metaText);
+      bodyEl.appendChild(meta);
+    }
+    bodyEl.insertAdjacentHTML("beforeend", bodyHtml);
     const ackBtn = mask.querySelector("#ngAck");
     ackBtn.textContent = mode === "must" ? "我已阅读并同意" : "关闭";
     /* 挂 <html> 而非 <body>：页面切换时 onEnter 会整页重写 body.innerHTML，
@@ -288,6 +296,7 @@ export function maybeSiteUpdates() {
       ns: "site_update",
       title: latest.title || "站点更新",
       bodyHtml: mdToSafeHtml(applyPlaceholders(latest.content || "", ph)),
+      metaText: latest.date || "",
       mode: "closable",
       checkboxText: undefined,   // 更新提醒无需「今日不再」：每版本每设备一次，关闭即记录
     });

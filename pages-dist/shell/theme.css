@@ -1461,6 +1461,13 @@ dialog.modal.ofv .modal-head {
 .ng-body p {
   margin: 0 0 10px;
 }
+/* 弹窗正文顶部的小字副信息（如站点更新日期；未传则不渲染） */
+.ng-meta {
+  font: 600 12px/18px var(--mono);
+  color: var(--sub);
+  margin: 0 0 10px;
+  font-variant-numeric: tabular-nums;
+}
 .ng-body p:last-child {
   margin-bottom: 0;
 }
