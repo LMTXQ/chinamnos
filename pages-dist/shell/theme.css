@@ -1675,10 +1675,14 @@ dialog.modal.ofv .modal-head {
 .cmp-close { background: none; border: none; color: var(--sub); font-size: 22px; line-height: 1; cursor: pointer; }
 .cmp-close:hover { color: var(--txt); }
 .cmp-layer-body { overflow: auto; padding: 14px 16px; }
-/* 明细对比：窄屏按钮只显示图标 */
+/* 明细对比：窄屏按钮只显示图标，标题与按钮整体缩小 */
 @media (max-width: 720px) {
   .cmp-layer-acts .cmp-layer-btn-txt { display: none; }
-  .cmp-layer-acts .btn { padding-left: 7px; padding-right: 7px; }
+  .cmp-layer-title { font-size: 13px; gap: 5px; }
+  .cmp-layer-title svg { width: 14px; height: 14px; }
+  .cmp-layer-acts { gap: 6px; }
+  .cmp-layer-acts .btn { padding: 4px 6px; gap: 4px; }
+  .cmp-layer-acts .btn svg { width: 13px; height: 13px; }
 }
 /* 明细对比：固定表头 + 独立滚动表体（横向由 JS 同步），视觉与吸顶版一致 */
 .cmp-layer-body-table {
