@@ -296,7 +296,7 @@ export function maybeSiteUpdates() {
       ns: "site_update",
       title: latest.title || "站点更新",
       bodyHtml: mdToSafeHtml(applyPlaceholders(latest.content || "", ph)),
-      metaText: latest.date || "",
+      metaText: latest.date ? "更新于 " + latest.date : "",
       mode: "closable",
       checkboxText: undefined,   // 更新提醒无需「今日不再」：每版本每设备一次，关闭即记录
     });
