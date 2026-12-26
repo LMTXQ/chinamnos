@@ -96,11 +96,14 @@ function resolveWorkdir() {
 
 /**
  * 单次 HTTP 请求，返回 { status, body(Buffer) }。
- * - timeout：连接+读取的总时长上限，超时立即 destroy，绝不悬挂
+ * - timeout：socket 空闲超时（连接建立或两次数据到达之间的空闲间隔即触发，非总时长上限），
+ *   超时立即 destroy，绝不悬挂
  * - 显式 Connection: close，读完即销毁 socket
+ * - redirects：3xx 跟随次数上限（对齐 sh 版 curl -L；0 = 不跟随，默认）。
+ *   仅对未带 body 的请求生效，防死循环；OpenAPI 调用（qlReq）不走跟随，行为与 sh 版 python 一致
  */
 function request(urlStr, opts = {}) {
-  const { method = 'GET', headers = {}, body = null, timeout = REQ_TIMEOUT } = opts;
+  const { method = 'GET', headers = {}, body = null, timeout = REQ_TIMEOUT, redirects = 0 } = opts;
   return new Promise((resolve, reject) => {
     let u;
     try {
@@ -118,7 +121,22 @@ function request(urlStr, opts = {}) {
         res.on('data', (c) => chunks.push(c));
         res.on('end', () => {
           res.destroy();
-          resolve({ status: res.statusCode, body: Buffer.concat(chunks) });
+          const status = res.statusCode;
+          const loc = res.headers.location;
+          // 3xx 跟随：镜像源（gh-proxy 等）可能 302 跳转，sh 版 curl -L 会跟随，这里对齐；
+          // Location 相对地址按当前 URL 解析；跟随次数用尽或解析失败则原样返回交上层判定
+          if (redirects > 0 && loc && status >= 300 && status < 400 && !body) {
+            let next;
+            try {
+              next = new URL(loc, u).toString();
+            } catch {
+              resolve({ status, body: Buffer.concat(chunks) });
+              return;
+            }
+            request(next, { ...opts, redirects: redirects - 1 }).then(resolve, reject);
+            return;
+          }
+          resolve({ status, body: Buffer.concat(chunks) });
         });
         res.on('error', reject);
       }
@@ -132,9 +150,9 @@ function request(urlStr, opts = {}) {
   });
 }
 
-/** 下载文件到磁盘，返回 true/false（不抛异常） */
+/** 下载文件到磁盘（跟随最多 5 次跳转），返回 true/false（不抛异常） */
 async function download(url, dest) {
-  const { status, body } = await request(url);
+  const { status, body } = await request(url, { redirects: 5 });
   if (status !== 200) throw new Error(`HTTP ${status}`);
   fs.writeFileSync(dest, body);
   return true;
@@ -226,7 +244,11 @@ function qlConfig() {
   let autocreate;
   if (ql.autocreate !== undefined) autocreate = Boolean(ql.autocreate);
   else autocreate = !['0', 'false', 'no', 'off'].includes(String(process.env.QL_AUTOCREATE || '1').trim().toLowerCase());
-  return { base, cid, secret, taskName, taskId, autocreate, fromConfig: Object.keys(ql).length > 0 };
+  // 来源口径：配置页生成的 ql_trigger 恒为含空字段的完整对象，若只看「键存在」
+  // 会把纯 QL_* 环境变量来源也误标为 TARIFF_CONFIG——须有任一字段非空才算来自配置
+  const fromConfig = ['url', 'client_id', 'client_secret', 'task_name', 'task_id', 'autocreate']
+    .some((k) => ql[k] !== undefined && ql[k] !== null && String(ql[k]).trim() !== '');
+  return { base, cid, secret, taskName, taskId, autocreate, fromConfig };
 }
 
 /** 统一 OpenAPI 调用：返回响应体的 data 字段 */
@@ -343,7 +365,8 @@ async function main() {
   fs.mkdirSync(path.join(workdir, 'temp', 'pycache'), { recursive: true });
   process.env.PYTHONPYCACHEPREFIX = path.join(workdir, 'temp', 'pycache');
 
-  // ── 参数：只认 -- 开头的真实参数（--rebuild-stats 等）；位置参数忽略 ──
+  // ── 参数：模式判定只认 -- 开头的参数（--rebuild-stats 等）；位置参数不参与判定，
+  // 但会原样透传给 chinamnos.py（与 sh 版 "$@" 行为一致）──
   // 改版面板 task 执行器会把脚本路径本身作为 argv[2] 传入，不能用 argv.length 判断
   const args = process.argv.slice(2).filter((a) => a !== __filename && !a.endsWith('chinamnos_updater.js'));
   const hasFlag = args.some((a) => a.startsWith('--'));
