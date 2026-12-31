@@ -9,7 +9,9 @@ import { openCred } from './channels';
    env 未配置 → 503 拒绝，不做任何回退。
    数据源：user_notify_channels WHERE status='active' AND collect_report=1，
    凭证逐行解密（单行失败跳过并告警，不阻塞整体），响应即用即弃不落盘。
-   provinces 为省份代码数组（空数组 = 不限省份全收）；email 行附带 email_target。 */
+   provinces 为省份代码数组（空数组 = 不限省份全收）；email 行附带 email_target。
+   ?scope=all（全站广播）：不限 collect_report 返回全部 active 渠道，且 JOIN users 排除封禁用户；
+   额外返回 registered_emails = 全部 active 用户注册邮箱（缺省路径响应结构不变）。 */
 
 function tokenMatches(expected: string | undefined, got: string | null): boolean {
   // 两侧 trim：token 值本身不含空白字符；防御 secret 上传管道可能夹带的行尾符
@@ -43,11 +45,15 @@ export async function handleDigestSubscribers(request: Request, env: Env): Promi
     return fail(ERR.UNAUTHORIZED, '无效的访问令牌', 401);
   }
 
+  // ?scope=all（全站广播用）：不限 collect_report 返回全部 active 渠道，并额外返回注册邮箱名单
+  const scopeAll = new URL(request.url).searchParams.get('scope') === 'all';
+
   const rows = await env.DB.prepare(
     `SELECT c.id, c.user_id, c.channel_type, c.cred_enc, c.provinces_json, c.digest_mode, c.announce_push AS c_announce, g.pref_json AS g_pref, g.announce_push AS g_announce
      FROM user_notify_channels c
+     JOIN users u ON u.id = c.user_id AND u.status = 'active'
      LEFT JOIN user_digest_prefs g ON g.user_id = c.user_id
-     WHERE c.status = 'active' AND c.collect_report = 1
+     WHERE c.status = 'active'${scopeAll ? '' : ' AND c.collect_report = 1'}
      ORDER BY c.user_id, c.channel_type`,
   ).all<{ id: string; user_id: string; channel_type: string; cred_enc: string; provinces_json: string | null; digest_mode: string; c_announce: number | null; g_pref: string | null; g_announce: number }>();
 
@@ -80,8 +86,16 @@ export async function handleDigestSubscribers(request: Request, env: Env): Promi
       console.warn(`[digest-pull] 订户 ${r.user_id}/${r.channel_type} 凭证解密失败，跳过: ${String(e).slice(0, 100)}`);
     }
   }
-  return ok({
+  const payload: Record<string, unknown> = {
     subscribers,
     site: env.PUBLIC_BASE_URL || 'https://chinamnos.ftac.dpdns.org', // 分发脚本拼进消息尾部的站点链接
-  });
+  };
+  if (scopeAll) {
+    // 全站广播受众补充：全部 active 用户注册邮箱（banned 排除；不限 email_verified）
+    const emails = await env.DB.prepare(
+      `SELECT email FROM users WHERE status = 'active' ORDER BY email`,
+    ).all<{ email: string }>();
+    payload.registered_emails = (emails.results || []).map((r) => r.email);
+  }
+  return ok(payload);
 }
