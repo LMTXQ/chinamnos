@@ -477,7 +477,7 @@ export async function handleNotifyChannelTargets(request: Request, env: Env): Pr
 
     const nextTargets = targets.includes(group) ? targets : [...targets, group];
     const { pending_group: _drop, ...rest } = cred;
-    const nextCred: Record<string, string> = { ...rest, targets: nextTargets as unknown as string[] };
+    const nextCred = { ...rest, targets: nextTargets } as unknown as Record<string, string>;
     await env.DB.prepare(
       `UPDATE user_notify_channels SET cred_enc = ?1, target_hint = ?2, verify_code_hash = NULL, verify_expires_at = NULL WHERE id = ?3 AND user_id = ?4`,
     ).bind(await sealCred(env, nextCred), def.hint(nextCred), row.id, g.viewer.id).run();
@@ -488,7 +488,7 @@ export async function handleNotifyChannelTargets(request: Request, env: Env): Pr
   const idx = targets.indexOf(group);
   if (idx < 0) return fail(ERR.NOT_FOUND, '该群不在列表中', 404);
   targets.splice(idx, 1);
-  const nextCred: Record<string, string> = { ...cred, targets: targets as unknown as string[] };
+  const nextCred = { ...cred, targets } as unknown as Record<string, string>;
   await env.DB.prepare(
     `UPDATE user_notify_channels SET cred_enc = ?1, target_hint = ?2 WHERE id = ?3 AND user_id = ?4`,
   ).bind(await sealCred(env, nextCred), def.hint(nextCred), row.id, g.viewer.id).run();

@@ -49,7 +49,7 @@ export function truncBytes(s: string, limit: number): string {
   let cut = b.slice(0, limit);
   for (let i = 0; i < 4; i++) {
     try {
-      return new TextDecoder('utf-8', { fatal: true }).decode(cut) + '\n\n…（内容过长已截断）';
+      return new TextDecoder('utf-8', { fatal: true, ignoreBOM: false }).decode(cut) + '\n\n…（内容过长已截断）';
     } catch {
       cut = cut.slice(0, -1);
     }
@@ -127,7 +127,9 @@ const dingtalk: ChannelDef = {
     if (s && !/^SEC[0-9a-zA-Z]{6,}$/.test(s)) {
       return { ok: false, error: '加签密钥格式不正确：应为创建机器人时生成的 SEC 开头字符串' };
     }
-    return { ok: true, cred: s ? { webhook: v, secret: s } : { webhook: v } };
+    // 显式构造 cred（避免可选属性 union 推断无法赋给 ChannelCred）
+    const cred: ChannelCred = s ? { webhook: v, secret: s } : { webhook: v };
+    return { ok: true, cred };
   },
   hint(cred) {
     const m = /access_token=([0-9a-zA-Z]+)/.exec(cred.webhook || '');

@@ -112,7 +112,7 @@ export async function runCardhubCron(env: Env): Promise<{ rows: number; ql: stri
 
     // 临期提醒行（post_expiring）：受「帖子到期提醒」邮件总闸
     if (mailExpiring && expiring.results.length && kindOk('post_expiring')) {
-      for (const row of expiring.results as Array<{ id: string; title: string; user_id: string }>) {
+      for (const row of expiring.results as Array<{ id: string; title: string; user_id: string; email: string }>) {
         const bindings = await loadActiveBindings(env, row.user_id);
         for (const b of bindings) {
           if (b.kinds && !b.kinds.includes('post_expiring')) continue; // 渠道级偏好过滤
